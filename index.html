@@ -446,8 +446,8 @@ const Rings = {
         const rr   = Rr + p.off + drift + vib;
         const l    = h > 0.01 ? Math.min(HEAT_LEVELS - 1, 1 + ((h * (HEAT_LEVELS - 2)) | 0)) : 0;
         if (l !== lastL) { ctx.fillStyle = COL[l]; lastL = l; }
-        ctx.globalAlpha = l ? ALPHA[l] : 0.16 + 0.1 * Math.sin(t * p.tw + p.ph);
-        const s = p.sz * (1 + h * 1.4);
+        ctx.globalAlpha = l ? ALPHA[l] : 0.3 + 0.14 * Math.sin(t * p.tw + p.ph);
+        const s = p.sz * 1.25 * (1 + h * 1.4);
         ctx.fillRect(cx + Math.cos(ang) * rr - s / 2, cy + Math.sin(ang) * rr - s / 2, s, s);
       }
     }
@@ -460,15 +460,29 @@ const Rings = {
 // SILHOUETTE — the camera image cut out by a person-segmentation mask,
 // so the rings can sit behind the body.
 // ═══════════════════════════════════════════════════════════
-const maskC = document.createElement('canvas'), maskX = maskC.getContext('2d');
-let maskReady = false;
+const maskC = document.createElement('canvas'), maskX = maskC.getContext('2d', { willReadFrequently: true });
+let maskReady = false, maskCover = 0;
 
+// Different browsers/GPUs hand back the person mask differently: sometimes as transparency (person = opaque),
+// sometimes as an opaque greyscale image (person = bright). We normalise both into "person = opaque, rest = transparent".
 function onSegmentation(r) {
   const m = r.segmentationMask; if (!m) return;
-  if (maskC.width !== m.width) { maskC.width = m.width; maskC.height = m.height; }
-  maskX.clearRect(0, 0, maskC.width, maskC.height);
-  if ('filter' in maskX) maskX.filter = 'blur(1.5px)';   // softens the blocky edge (ignored where unsupported)
-  maskX.drawImage(m, 0, 0);
+  const w = m.width, h = m.height; if (!w || !h) return;
+  if (maskC.width !== w) { maskC.width = w; maskC.height = h; }
+  maskX.clearRect(0, 0, w, h);
+  maskX.drawImage(m, 0, 0, w, h);
+  const img = maskX.getImageData(0, 0, w, h), p = img.data, n = w * h;
+  let opaque = 0;
+  for (let i = 3; i < p.length; i += 4) if (p[i] > 200) opaque++;
+  const useRed = opaque / n > 0.9;                    // nearly everything opaque → the information is in the colour, not the transparency
+  let cover = 0;
+  for (let i = 0; i < p.length; i += 4) {
+    let v = (useRed ? p[i] : p[i + 3]) / 255;
+    v = v < 0.35 ? 0 : v > 0.65 ? 1 : (v - 0.35) / 0.3;   // tighten the soft edge
+    p[i] = p[i + 1] = p[i + 2] = 255; p[i + 3] = v * 255; cover += v;
+  }
+  maskX.putImageData(img, 0, 0);
+  maskCover = cover / n;
   maskReady = true;
 }
 
@@ -477,14 +491,15 @@ function drawPerson() {
   c.clearRect(0, 0, view.W, view.H);
   if (video.readyState < 2) return;
   layoutVideo();
-  if (maskReady) {
+  // A mask covering nearly the whole frame can't be a person: treat it as unusable so it never hides the rings.
+  if (maskReady && maskCover < 0.97) {
     c.drawImage(maskC, view.dx, view.dy, view.dw, view.dh);   // mask first…
     c.globalCompositeOperation = 'source-in';                 // …then keep the camera image only where the mask is
     c.drawImage(video, view.dx, view.dy, view.dw, view.dh);
     c.globalCompositeOperation = 'source-over';
   } else {
     // Until the segmentation model has loaded (or if it can't), show the plain image faintly.
-    c.globalAlpha = 0.5; c.drawImage(video, view.dx, view.dy, view.dw, view.dh); c.globalAlpha = 1;
+    c.globalAlpha = 0.3; c.drawImage(video, view.dx, view.dy, view.dw, view.dh); c.globalAlpha = 1;
   }
 }
 
