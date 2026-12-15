@@ -1,0 +1,1010 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tanpura</title>
+<meta name="description" content="A tanpura you play with your hands. Right hand strums, left hand shapes the sound. Runs in the browser; the camera feed never leaves your device.">
+<meta name="theme-color" content="#0b0b0b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0b0b'/%3E%3Ccircle cx='16' cy='16' r='12' fill='none' stroke='%23929292' stroke-dasharray='1 2.4'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23ff8c28' stroke-dasharray='1 2'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Noto+Nastaliq+Urdu:wght@400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0b;
+    --ink: #d4d4d4;
+    --soft: #929292;
+    --faint: #626262;
+    --rule: #2a2a2a;
+    --sans: "Instrument Sans", system-ui, sans-serif;
+    --serif: "Instrument Serif", "Times New Roman", serif;
+    --pad: max(16px, 1.2vw);
+    --veil: rgba(11,11,11,.72);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; min-width: 0; }
+  html { background: var(--bg); }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.4 var(--sans);
+    height: 100vh; height: 100dvh;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  :focus-visible { outline: 1px solid var(--ink); outline-offset: 3px; }
+
+  /* ── PILL — same anatomy as the portfolio: outlined capsule, small square swatch ── */
+  .pill {
+    font: 500 12px/1 var(--sans);
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    display: inline-flex; align-items: center; gap: 8px;
+    min-height: 32px;
+    padding: 0 12px 0 9px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    color: var(--soft);
+    background: var(--veil);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    white-space: nowrap;
+    transition: color .15s, border-color .15s;
+  }
+  .pill::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: #333; transition: background .15s, box-shadow .15s; }
+  .pill .pl { color: var(--faint); }
+  .pill .pv { color: var(--ink); }
+  button.pill:hover { color: var(--ink); border-color: #444; }
+  .pill.on { color: var(--ink); border-color: #666; }
+  .pill.on::before { background: var(--ink); }
+  .pill.big { min-height: 40px; padding: 0 22px 0 16px; font-size: 13px; }
+
+  /* ── START SCREEN ── */
+  #start-screen {
+    position: fixed; inset: 0; z-index: 100;
+    background: var(--bg);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 22px; padding: 24px; text-align: center;
+  }
+  #start-screen h1 {
+    font-family: 'Noto Nastaliq Urdu', serif; font-weight: 400;
+    font-size: clamp(2.2rem, 5vw, 3rem);
+    color: var(--ink); direction: rtl; line-height: 1.5;
+  }
+  #start-screen .en { font: italic 400 clamp(22px, 2.2vw, 30px)/1.1 var(--serif); color: var(--soft); margin-top: -14px; }
+  #start-screen .pills { display: flex; flex-wrap: wrap; gap: 6px 8px; justify-content: center; }
+  #start-screen .note { color: var(--faint); font-size: 13px; max-width: 46ch; }
+  #start-msg { color: var(--soft); font-size: 13px; min-height: 1.4em; max-width: 52ch; }
+
+  /* ── STAGE ── */
+  #container { position: relative; width: 100vw; height: 100vh; height: 100dvh; display: none; }
+  /* The raw video stays in the page (the camera needs it) but is never shown: the silhouette is drawn from it. */
+  #video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #canvas-rings { z-index: 1; }
+  /* silhouette — mirrored like a mirror, taken to greyscale so only the strums carry colour */
+  #canvas-person { z-index: 2; transform: scaleX(-1); filter: grayscale(1) brightness(.86) contrast(1.05); }
+  #canvas-main   { z-index: 3; transform: scaleX(-1); }   /* hand skeletons (mirrored) */
+  #canvas-ui     { z-index: 4; }                          /* labels + dial (not mirrored) */
+
+  /* ── VERSE ── */
+  #verse-container {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    text-align: center; pointer-events: none;
+    width: 80vw; max-width: 920px; z-index: 10; padding: .4rem 0 .8rem;
+  }
+  #verse-arabic {
+    font-family: 'Noto Nastaliq Urdu', serif; font-size: 1.4rem; color: var(--ink);
+    direction: rtl; line-height: 1.6; white-space: nowrap;
+    text-shadow: 0 0 40px var(--bg), 0 0 16px var(--bg), 0 0 6px var(--bg);
+    transition: opacity 2s ease;
+  }
+  #verse-translation {
+    margin-top: .35rem; font: italic 400 17px/1.2 var(--serif); color: var(--soft); white-space: nowrap;
+    text-shadow: 0 0 16px var(--bg), 0 0 6px var(--bg);
+    transition: opacity 2s ease;
+  }
+
+  /* ── STRING PILLS (bottom centre) — one per ring, outermost ring first ── */
+  #string-display {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; pointer-events: none; z-index: 10;
+  }
+  .str { transition: color .08s, border-color .08s; }
+  .str.lit { color: var(--ink); border-color: #7a6a58; }
+  .str.lit::before { background: #ffa528; box-shadow: 0 0 10px #ff6a2d, 0 0 22px #ff6a2d66; }
+
+  /* ── STATUS ── */
+  #status {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    pointer-events: none; z-index: 10; transition: opacity .8s ease;
+  }
+
+  /* ── CONTROL PILLS (bottom left) ── */
+  #control-panel {
+    position: absolute; bottom: 16px; left: var(--pad);
+    display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+    pointer-events: none; z-index: 10;
+  }
+  @media (max-width: 760px) {
+    #control-panel { flex-direction: row; flex-wrap: wrap; right: var(--pad); bottom: 62px; }
+    #verse-translation { font-size: 15px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div id="start-screen">
+  <h1>تنپورا</h1>
+  <p class="en">Tanpura</p>
+  <div class="pills">
+    <span class="pill"><span class="pl">Right hand</span><span class="pv">Instrument</span></span>
+    <span class="pill"><span class="pl">Left hand</span><span class="pv">Control</span></span>
+  </div>
+  <button id="start-btn" class="pill big" type="button">Begin</button>
+  <p id="start-msg" role="status" aria-live="polite"></p>
+  <p class="note">Needs your camera and sound. Video is processed on your device and is never uploaded.</p>
+</div>
+
+<div id="container">
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="canvas-rings"  class="layer"></canvas>
+  <canvas id="canvas-person" class="layer"></canvas>
+  <canvas id="canvas-main"   class="layer"></canvas>
+  <canvas id="canvas-ui"     class="layer"></canvas>
+
+  <div id="verse-container">
+    <div id="verse-arabic"></div>
+    <div id="verse-translation"></div>
+  </div>
+
+  <div id="status" class="pill">Awaiting hands</div>
+
+  <div id="string-display">
+    <span class="pill str" id="s0">Pa</span>
+    <span class="pill str" id="s1">Sā</span>
+    <span class="pill str" id="s2">Sā</span>
+    <span class="pill str" id="s3">Sā</span>
+  </div>
+
+  <div id="control-panel">
+    <span class="pill" id="pill-key"><span class="pl">Key</span><span class="pv" id="cp-key">safēd ēk (C)</span></span>
+    <span class="pill" id="pill-bloom"><span class="pl">Bloom</span><span class="pv" id="cp-bloom">Slow</span></span>
+    <span class="pill" id="pill-synth"><span class="pl">Synth</span><span class="pv" id="cp-synth">Tanpura</span></span>
+    <span class="pill" id="pill-mode"><span class="pl">Mode</span><span class="pv" id="cp-mode">Free</span></span>
+  </div>
+</div>
+
+<!-- Versions are pinned so the live site doesn't change underneath you when a library updates. -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+<script>
+'use strict';
+
+const $ = s => document.querySelector(s);
+
+// ═══════════════════════════════════════════════════════════
+// KHUSRO VERSES — single lines only
+// ═══════════════════════════════════════════════════════════
+const VERSES = [
+  { ur: "زحال مسکیں مکن تغافل، دورائے نیناں بنائے بتیاں", en: "Do not overlook my misery, blandishing your eyes and weaving tales" },
+  { ur: "گوری سووے سیج پر، مکھ پر ڈارے کیس", en: "The fair one sleeps on her bed, her hair across her face" },
+  { ur: "آج رنگ ہے ری ماں، رنگ ہے ری", en: "Today there is colour, O mother — there is colour" },
+  { ur: "خسروؔ دریائے عشق میں غرقہ ہوا اس طرح", en: "Khusro has drowned in the river of love in such a way" },
+  { ur: "نمی دانم چہ منزل بود شب جائے کہ من بودم", en: "I do not know what realm it was, the place where I was last night" },
+  { ur: "سکھی پیا کو جو میں نہ دیکھوں تو کیسے کاٹوں اندھیاری رتیاں", en: "O friend, if I cannot see my beloved, how shall I pass these dark nights?" },
+  { ur: "چوں شمع سوختم در آتش عشق", en: "Like a candle I have burned in the fire of love" },
+  { ur: "خسروؔ باران کی رُت آئی", en: "Khusro, the season of rains has come" },
+  { ur: "من کنت مولا فعلی مولا", en: "Whoever has me as master, Ali is also their master" },
+  { ur: "ہر کہ آمد عروسی نو کرد و رفت", en: "Every one who came made a new bridal feast and departed" },
+];
+
+// ═══════════════════════════════════════════════════════════
+// TUNING
+// ═══════════════════════════════════════════════════════════
+const SA_NAMES  = ['safēd ēk (C)','kālī ēk (C#)','safēd do (D)','kālī do (D#)',
+                   'safēd tīn (E)','safēd chār (F)','kālī tīn (F#)','safēd pāñch (G)',
+                   'kālī chār (G#)','safēd chhe (A)','kālī pāñch (A#)','safēd sāt (B)'];
+const SA_ROOTS  = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+// Pa = perfect fifth above mandra Sa
+const PA_NOTES  = ['G2','G#2','A2','A#2','B2','C3','C#3','D3','D#3','E3','F3','F#3'];
+// Harmonic ratios for the overtone bank (relative to fundamental)
+const HARMONICS = [1, 2, 3, 4, 5, 7];
+// Partial amplitudes — kept low to prevent feedback in a live-mic room
+const HARM_AMPS = [0.28, 0.18, 0.13, 0.09, 0.06, 0.035];
+// Partial bloom attack times — upper partials bloom later (jīvā cascade)
+const HARM_ATK  = [0.1,  0.6,  1.1,  1.8,  2.4,  3.2];
+// Partial release times after attack peak — no sustain plateau, decays naturally
+const HARM_REL  = [6,    5.5,  5,    4.5,  4,    3];
+
+const SYNTH_NAMES = ['Tanpura','Sarod','Surbahar','Harmonium'];
+
+function getFreq(note) { return Tone.Frequency(note).toFrequency(); }
+
+function getStringNotes(keyIdx) {
+  const root = SA_ROOTS[keyIdx];
+  return [ PA_NOTES[keyIdx], `${root}3`, `${root}3`, `${root}2` ];
+}
+
+// ═══════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════
+const state = {
+  keyIdx:    0,
+  synthIdx:  0,
+  easyMode:  false,
+  saCount:   0,
+  indexPos:  0,
+};
+
+// Left hand — finger → function
+// 1=index → key, 2=middle → bloom, 3=ring → synth, 4=little → mode
+const FINGER_FN = { 1:'key', 2:'bloom', 3:'synth', 4:'mode' };
+const FN_LABELS = { key:'Key · Sā', bloom:'Bloom', synth:'Synth', mode:'Mode' };
+
+// Bloom controls how slowly overtone partials emerge (attack scale factor)
+const BLOOM_NAMES  = ['Immediate','Slow','Deep','Vast'];
+const BLOOM_SCALES = [0.4, 1.0, 1.8, 3.2];
+let bloomIdx = 1; // default: Slow
+
+function fnOptions(fn) {
+  switch(fn) {
+    case 'key':   return SA_NAMES;
+    case 'synth': return SYNTH_NAMES;
+    case 'bloom': return BLOOM_NAMES;
+    case 'mode':  return ['Free','Easy'];
+  }
+  return [];
+}
+
+const ctrl = {
+  mode:        'idle',    // 'idle' | 'dial'
+  selectedFn:  null,
+  baseY:       null,      // wrist y at dial entry
+  baseOptIdx:  null,
+  previewIdx:  null,
+  pinching:    false,
+  pinchFinger: null,
+};
+
+// ═══════════════════════════════════════════════════════════
+// HEAT PALETTE — the same cool→hot gradient as the portfolio's cursor glow
+// deep blue → violet → magenta → red → orange → pale yellow
+// ═══════════════════════════════════════════════════════════
+const STOPS = [[0,[0,0,0]],[.18,[30,45,170]],[.36,[115,55,215]],[.52,[230,60,150]],[.68,[255,80,45]],[.84,[255,165,40]],[1,[255,246,205]]];
+const LUT = new Uint8ClampedArray(256 * 3);
+for (let i = 0; i < 256; i++) {
+  const t = i / 255; let k = 1;
+  while (k < STOPS.length - 1 && STOPS[k][0] < t) k++;
+  const [a0, c0] = STOPS[k-1], [a1, c1] = STOPS[k];
+  const f = (t - a0) / (a1 - a0);
+  for (let c = 0; c < 3; c++) LUT[i*3 + c] = c0[c] + (c1[c] - c0[c]) * f;
+}
+// heat 0..1 → [r,g,b]. Heat below ~.18 is remapped so a cooling ring passes through blue rather than vanishing into black.
+function heatRGB(h) {
+  const t = 0.18 + 0.82 * Math.max(0, Math.min(1, h));
+  const i = (t * 255 | 0) * 3;
+  return [LUT[i], LUT[i+1], LUT[i+2]];
+}
+
+// ═══════════════════════════════════════════════════════════
+// VIEW — canvases sized to the window, video mapped with "cover" fitting
+// ═══════════════════════════════════════════════════════════
+const video       = $('#video');
+const canvasRings = $('#canvas-rings'),  ctxRings  = canvasRings.getContext('2d');
+const canvasPerson= $('#canvas-person'), ctxPerson = canvasPerson.getContext('2d');
+const canvasMain  = $('#canvas-main'),   ctxMain   = canvasMain.getContext('2d');
+const canvasUI    = $('#canvas-ui'),     ctxUI     = canvasUI.getContext('2d');
+
+const view = { W: 0, H: 0, dpr: 1, dx: 0, dy: 0, dw: 0, dh: 0 };
+
+function layoutVideo() {
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const s  = Math.max(view.W / vw, view.H / vh);   // object-fit: cover
+  view.dw = vw * s; view.dh = vh * s;
+  view.dx = (view.W - view.dw) / 2; view.dy = (view.H - view.dh) / 2;
+}
+// normalised landmark → CSS pixel position on the (mirrored) hand canvas
+const px = pt => view.dx + pt.x * view.dw;
+const py = pt => view.dy + pt.y * view.dh;
+
+function resize() {
+  view.W = window.innerWidth; view.H = window.innerHeight;
+  view.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  [[canvasRings, ctxRings], [canvasPerson, ctxPerson], [canvasMain, ctxMain], [canvasUI, ctxUI]].forEach(([c, x]) => {
+    c.width  = Math.round(view.W * view.dpr);
+    c.height = Math.round(view.H * view.dpr);
+    x.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  });
+  layoutVideo();
+  Rings.build();
+}
+
+// ═══════════════════════════════════════════════════════════
+// RINGS — four concentric point clouds behind the silhouette.
+// Ring i belongs to string i (Pa outermost → deep Sā innermost).
+// A strum sets the ring's energy to 1. Energy does two things as it decays:
+//   · shakes the points (a standing wave round the circle, like a struck membrane)
+//   · heats them — blotchy thermal lobes that cool yellow → red → violet → blue → grey
+// ═══════════════════════════════════════════════════════════
+const HEAT_LEVELS = 64;
+const GREY = [146,146,146];
+const COL = [], ALPHA = [];
+for (let l = 0; l < HEAT_LEVELS; l++) {
+  const t = l / (HEAT_LEVELS - 1);
+  let rgb = heatRGB(t);
+  if (t < 0.12) { const m = t / 0.12; rgb = rgb.map((v, k) => GREY[k] + (v - GREY[k]) * m); } // grey → blue
+  COL.push(`rgb(${rgb[0]|0},${rgb[1]|0},${rgb[2]|0})`);
+  ALPHA.push(0.22 + 0.78 * Math.min(1, t * 1.6));
+}
+// Soft round sprites for the glow, one per heat level
+const SPRITES = [];
+for (let l = 0; l < 24; l++) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'), [r, g, b] = heatRGB(l / 23);
+  const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0,  `rgba(${r},${g},${b},.9)`);
+  gr.addColorStop(.45,`rgba(${r},${g},${b},.28)`);
+  gr.addColorStop(1,  `rgba(${r},${g},${b},0)`);
+  x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+  SPRITES.push(c);
+}
+
+const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 0.75;
+const TAU = Math.PI * 2;
+
+const Rings = {
+  list: [], t: 0, cx: 0, cy: 0,
+
+  build() {
+    const { W, H } = view;
+    this.cx = W / 2; this.cy = H * 0.52;
+    const base = Math.min(H * 0.5, W * 0.47);
+    const modes = [3, 4, 5, 6];                       // lobes round each circle
+    this.list = [0, 1, 2, 3].map(i => {
+      const R = base * (1 - 0.21 * i);
+      const n = Math.max(140, Math.min(900, Math.floor(TAU * R / 4.4)));
+      const pts = [];
+      for (let k = 0; k < n; k++) {
+        const dust = Math.random() < 0.12;            // a few stray points give the cloud its haze
+        pts.push({
+          th:  (k + (Math.random() - 0.5) * 0.8) / n * TAU,
+          off: gauss() * (3 + R * 0.008) * (dust ? 4 : 1),
+          ph:  Math.random() * TAU,
+          sz:  0.55 + Math.random() * 0.9,
+          tw:  0.5 + Math.random() * 1.5,
+        });
+      }
+      return {
+        R, n, pts,
+        e: 0, b: 0,                                   // own energy, heat bled from neighbours
+        m: modes[i],
+        lobePh: Math.random() * TAU,
+        lobeSpeed: (i % 2 ? 1 : -1) * (1.4 + 0.3 * i),
+        spin: (i % 2 ? 1 : -1) * (0.018 + 0.01 * i),  // slow idle drift, alternating direction
+        f: 7 + 2.2 * i,                               // vibration rate in Hz
+        blobs: Math.max(24, Math.round(TAU * R / 30)),
+      };
+    });
+  },
+
+  excite(i) {
+    const r = this.list[i]; if (!r) return;
+    r.e = Math.min(1.35, r.e + 1);
+    r.lobePh = Math.random() * TAU;                   // a different hot-spot pattern each strum
+    [i - 1, i + 1].forEach(j => { const nb = this.list[j]; if (nb) nb.b = Math.min(0.6, nb.b + 0.28); });
+  },
+
+  update(dt) {
+    this.t += dt;
+    for (const r of this.list) { r.e *= Math.exp(-dt / 0.95); r.b *= Math.exp(-dt / 0.55); if (r.e < 1e-3) r.e = 0; if (r.b < 1e-3) r.b = 0; }
+  },
+
+  draw(ctx) {
+    const { W, H } = view, t = this.t, cx = this.cx, cy = this.cy;
+    const motion = REDUCED_MOTION ? 0.4 : 1;
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (const r of this.list) {
+      const h0   = Math.min(1.3, r.e + r.b);
+      const Rr   = r.R * (1 + 0.012 * r.e);
+      const spin = REDUCED_MOTION ? 0 : r.spin * t;
+      const amp  = Math.pow(r.e, 1.5) * r.R * 0.035 * motion;
+      const wave = Math.sin(t * TAU * r.f);
+
+      // 1 · glow — soft thermal blobs round the circle
+      if (h0 > 0.04) {
+        const arc = TAU * Rr / r.blobs;
+        for (let b = 0; b < r.blobs; b++) {
+          const ang  = b / r.blobs * TAU + spin;
+          const lobe = 0.5 + 0.5 * Math.cos(r.m * ang - r.lobePh - t * r.lobeSpeed);
+          const h    = h0 * (0.25 + 0.75 * lobe * lobe);
+          if (h < 0.05) continue;
+          const size = arc * 1.5 + 34 * h;
+          ctx.globalAlpha = Math.min(0.85, h * 0.7);
+          // sprites are shifted cooler than the points so the halo reads orange/red while the points burn pale at the core
+          ctx.drawImage(SPRITES[Math.min(23, (h * 0.8 * 23) | 0)], cx + Math.cos(ang) * Rr - size / 2, cy + Math.sin(ang) * Rr - size / 2, size, size);
+        }
+      }
+
+      // 2 · the points themselves
+      let lastL = -1;
+      for (const p of r.pts) {
+        const ang  = p.th + spin;
+        const cm   = Math.cos(r.m * ang);
+        const lobe = 0.5 + 0.5 * Math.cos(r.m * ang - r.lobePh - t * r.lobeSpeed);
+        const h    = h0 * (0.2 + 0.8 * lobe * lobe);
+        const vib  = amp * (cm * wave + 0.35 * Math.sin(t * TAU * r.f * 1.7 + p.ph));
+        const drift= REDUCED_MOTION ? 0 : 2 * Math.sin(t * 0.5 + p.ph);
+        const rr   = Rr + p.off + drift + vib;
+        const l    = h > 0.01 ? Math.min(HEAT_LEVELS - 1, 1 + ((h * (HEAT_LEVELS - 2)) | 0)) : 0;
+        if (l !== lastL) { ctx.fillStyle = COL[l]; lastL = l; }
+        ctx.globalAlpha = l ? ALPHA[l] : 0.16 + 0.1 * Math.sin(t * p.tw + p.ph);
+        const s = p.sz * (1 + h * 1.4);
+        ctx.fillRect(cx + Math.cos(ang) * rr - s / 2, cy + Math.sin(ang) * rr - s / 2, s, s);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  },
+};
+
+// ═══════════════════════════════════════════════════════════
+// SILHOUETTE — the camera image cut out by a person-segmentation mask,
+// so the rings can sit behind the body.
+// ═══════════════════════════════════════════════════════════
+const maskC = document.createElement('canvas'), maskX = maskC.getContext('2d');
+let maskReady = false;
+
+function onSegmentation(r) {
+  const m = r.segmentationMask; if (!m) return;
+  if (maskC.width !== m.width) { maskC.width = m.width; maskC.height = m.height; }
+  maskX.clearRect(0, 0, maskC.width, maskC.height);
+  if ('filter' in maskX) maskX.filter = 'blur(1.5px)';   // softens the blocky edge (ignored where unsupported)
+  maskX.drawImage(m, 0, 0);
+  maskReady = true;
+}
+
+function drawPerson() {
+  const c = ctxPerson;
+  c.clearRect(0, 0, view.W, view.H);
+  if (video.readyState < 2) return;
+  layoutVideo();
+  if (maskReady) {
+    c.drawImage(maskC, view.dx, view.dy, view.dw, view.dh);   // mask first…
+    c.globalCompositeOperation = 'source-in';                 // …then keep the camera image only where the mask is
+    c.drawImage(video, view.dx, view.dy, view.dw, view.dh);
+    c.globalCompositeOperation = 'source-over';
+  } else {
+    // Until the segmentation model has loaded (or if it can't), show the plain image faintly.
+    c.globalAlpha = 0.5; c.drawImage(video, view.dx, view.dy, view.dw, view.dh); c.globalAlpha = 1;
+  }
+}
+
+let lastFrame = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - lastFrame) / 1000 || 0.016);
+  lastFrame = now;
+  Rings.update(dt);
+  Rings.draw(ctxRings);
+  drawPerson();
+}
+
+// ═══════════════════════════════════════════════════════════
+// AUDIO ENGINE — pluck transient + harmonic oscillator bank
+// ═══════════════════════════════════════════════════════════
+let reverbNode, volNode, audioReady = false;
+let stringVoices = [];
+
+async function initAudio() {
+  if (audioReady) return;
+
+  reverbNode = new Tone.Reverb({ decay: 12, wet: 0.6, preDelay: 0.015 });
+  await reverbNode.generate();
+  reverbNode.toDestination();
+
+  // Chain: vol → stereo width → limiter → chorus → reverb → destination
+  const chorus = new Tone.Chorus(0.5, 4, 0.18);
+  chorus.start();
+  chorus.connect(reverbNode);
+
+  const limiter = new Tone.Limiter(-6);
+  limiter.connect(chorus);
+
+  const widenerL = new Tone.Panner(-0.15).connect(limiter);
+  const widenerR = new Tone.Panner(0.15).connect(limiter);
+
+  volNode = new Tone.Volume(-5);
+  volNode.connect(widenerL);
+  volNode.connect(widenerR);
+
+  buildVoices();
+  audioReady = true;
+}
+
+function buildVoices() {
+  stringVoices.forEach(v => { try { v.pluck && v.pluck.dispose(); } catch(e){} });
+  stringVoices = [];
+
+  const name = SYNTH_NAMES[state.synthIdx];
+
+  for (let si = 0; si < 4; si++) {
+    const voice = { pluck: null };
+
+    if (name === 'Harmonium') {
+      // AMSynth — sustained reed character, no harmonic bank needed
+      voice.pluck = new Tone.AMSynth({
+        harmonicity: 1,
+        oscillator: { type: 'sawtooth' },
+        envelope: { attack: 0.4, decay: 0.1, sustain: 0.85, release: 1.2 },
+        modulation: { type: 'square' },
+        modulationEnvelope: { attack: 0.5, decay: 0, sustain: 1, release: 0.8 },
+        volume: -8
+      }).connect(volNode);
+    } else {
+      const pluckConfigs = {
+        'Tanpura':  { dampening: 1800, resonance: 0.991, noise: 0.4 },
+        'Sarod':    { dampening: 4000, resonance: 0.970, noise: 1.5 },
+        'Surbahar': { dampening: 850,  resonance: 0.995, noise: 0.25 },
+      };
+      const cfg = pluckConfigs[name] || pluckConfigs['Tanpura'];
+      const depthMult = si === 3 ? 0.72 : si === 0 ? 0.88 : 1.0;   // deeper strings: lower dampening
+
+      voice.pluck = new Tone.PluckSynth({
+        attackNoise: cfg.noise,
+        dampening:   cfg.dampening * depthMult,
+        resonance:   cfg.resonance
+      }).connect(volNode);
+    }
+    stringVoices.push(voice);
+  }
+}
+
+function triggerString(si) {
+  if (!audioReady) return;
+  const notes = getStringNotes(state.keyIdx);
+  const note  = notes[si];
+  const voice = stringVoices[si];
+  if (!voice) return;
+
+  const freq = getFreq(note);
+  const name = SYNTH_NAMES[state.synthIdx];
+  const now  = Tone.now();
+
+  try {
+    if (name === 'Harmonium') {
+      voice.pluck.triggerAttackRelease(note, '2n', now);
+    } else {
+      // 1. Pluck transient
+      voice.pluck.triggerAttack(note, now);
+
+      // 2. Harmonic oscillator bank — fresh oscillator + envelope per trigger
+      const scale = BLOOM_SCALES[bloomIdx];
+      HARMONICS.forEach((ratio, hi) => {
+        const atkTime   = HARM_ATK[hi] * scale;
+        const relTime   = HARM_REL[hi] * Math.max(1, scale * 0.9);
+        const totalTime = atkTime + relTime;
+
+        const osc = new Tone.Oscillator({
+          type:      'sine',
+          frequency: freq * ratio,
+          volume:    Tone.gainToDb(HARM_AMPS[hi] * (name === 'Surbahar' ? 1.3 : 1.0))
+        });
+        osc.detune.value = (hi % 2 === 0 ? 2 : -2) + (Math.random() - 0.5) * 1.5;   // slight detune for shimmer
+
+        // slow attack (the bloom) → long decay to silence; sustain 0 stops energy pooling in the room
+        const env = new Tone.AmplitudeEnvelope({ attack: atkTime, decay: relTime, sustain: 0.0, release: 0.5 });
+
+        osc.connect(env);
+        env.connect(volNode);
+        osc.start(now);
+        env.triggerAttack(now);
+        env.triggerRelease(now + atkTime + relTime);
+
+        setTimeout(() => { try { osc.stop(); osc.dispose(); env.dispose(); } catch(e) {} }, (totalTime + 3) * 1000);
+      });
+    }
+  } catch(e) { console.warn('triggerString:', e.message); }
+
+  flash(si);
+}
+
+// ═══════════════════════════════════════════════════════════
+// INSTRUMENT LOGIC — right hand
+// ═══════════════════════════════════════════════════════════
+const PULL_THRESHOLD = 0.011;
+const COOLDOWN_MS    = 380;
+let prevRightLM = null, lastMidTime = 0, lastIdxTime = 0;
+
+function onPa() {
+  if (state.easyMode && state.saCount < 3) return;
+  triggerString(0);
+  state.indexPos = 0;
+  state.saCount  = 0;
+}
+
+function onSa() {
+  triggerString(1 + state.indexPos);
+  state.indexPos = (state.indexPos + 1) % 3;
+  state.saCount  = Math.min(state.saCount + 1, 3);
+}
+
+function detectRightPulls(lm) {
+  if (!prevRightLM) { prevRightLM = lm; return; }
+  const now = Date.now();
+  if (lm[12].y - prevRightLM[12].y > PULL_THRESHOLD && now - lastMidTime > COOLDOWN_MS) {
+    onPa(); lastMidTime = now;
+  }
+  if (lm[8].y - prevRightLM[8].y > PULL_THRESHOLD && now - lastIdxTime > COOLDOWN_MS) {
+    onSa(); lastIdxTime = now;
+  }
+  prevRightLM = lm;
+}
+
+// ═══════════════════════════════════════════════════════════
+// CONTROL SURFACE — left hand
+// ═══════════════════════════════════════════════════════════
+function getPinchFinger(lm) {
+  const t = lm[4];
+  return [8,12,16,20].reduce((found, tip, i) => {
+    if (found) return found;
+    return Math.hypot(t.x - lm[tip].x, t.y - lm[tip].y) < 0.055 ? i+1 : null;
+  }, null);
+}
+
+function getBaseOptIdx(fn) {
+  switch(fn) {
+    case 'key':   return state.keyIdx;
+    case 'synth': return state.synthIdx;
+    case 'bloom': return bloomIdx;
+    case 'mode':  return state.easyMode ? 1 : 0;
+  }
+  return 0;
+}
+
+// Hand height as a dial: wrist y (0 = top of frame). Hand up → next option, down → previous.
+// 0.3 of the frame height sweeps the whole list.
+function heightToOptIdx(fn, yDelta) {
+  const opts = fnOptions(fn).length;
+  const raw = ctrl.baseOptIdx + Math.round(-yDelta * opts / 0.3);
+  return ((raw % opts) + opts) % opts;
+}
+
+function commitValue(fn, optIdx) {
+  if (optIdx === null || optIdx === undefined) return;
+  switch(fn) {
+    case 'key':
+      state.keyIdx = optIdx;
+      $('#cp-key').textContent = SA_NAMES[optIdx];
+      break;
+    case 'synth':
+      state.synthIdx = optIdx;
+      buildVoices();
+      $('#cp-synth').textContent = SYNTH_NAMES[optIdx];
+      break;
+    case 'bloom':
+      bloomIdx = optIdx;
+      $('#cp-bloom').textContent = BLOOM_NAMES[optIdx];
+      break;
+    case 'mode':
+      state.easyMode = optIdx === 1;
+      $('#cp-mode').textContent = optIdx ? 'Easy' : 'Free';
+      break;
+  }
+}
+
+function setActivePill(fn) {
+  ['key','bloom','synth','mode'].forEach(k => $('#pill-' + k).classList.toggle('on', k === fn));
+}
+
+function resetCtrl() {
+  ctrl.mode = 'idle'; ctrl.selectedFn = null; ctrl.baseY = null;
+  ctrl.baseOptIdx = null; ctrl.previewIdx = null; ctrl.pinching = false; ctrl.pinchFinger = null;
+  setActivePill(null);
+}
+
+function processLeftHand(lm) {
+  const pinch  = getPinchFinger(lm);
+  const wristY = lm[0].y;
+
+  if (ctrl.mode === 'idle') {
+    if (pinch !== null) {
+      const fn = FINGER_FN[pinch];
+      if (!ctrl.pinching) {
+        // Fresh pinch — enter dial, record baseline wrist height
+        ctrl.pinching    = true;
+        ctrl.pinchFinger = pinch;
+        ctrl.selectedFn  = fn;
+        ctrl.mode        = 'dial';
+        ctrl.baseY       = wristY;
+        ctrl.baseOptIdx  = getBaseOptIdx(fn);
+        ctrl.previewIdx  = ctrl.baseOptIdx;
+        setActivePill(fn);
+      }
+    } else {
+      ctrl.pinching    = false;
+      ctrl.pinchFinger = null;
+    }
+  }
+  else if (ctrl.mode === 'dial') {
+    if (pinch !== null) {
+      ctrl.previewIdx = heightToOptIdx(ctrl.selectedFn, wristY - ctrl.baseY);
+    } else {
+      // Released — commit and return to idle
+      commitValue(ctrl.selectedFn, ctrl.previewIdx);
+      resetCtrl();
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+// DRAWING — hands, labels, dial
+// ═══════════════════════════════════════════════════════════
+const CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],[0,17]
+];
+
+function drawSkeleton(ctx, lm, lineCol, dotCol) {
+  ctx.strokeStyle = lineCol;
+  ctx.lineWidth   = 1.2;
+  CONNECTIONS.forEach(([a,b]) => {
+    ctx.beginPath();
+    ctx.moveTo(px(lm[a]), py(lm[a]));
+    ctx.lineTo(px(lm[b]), py(lm[b]));
+    ctx.stroke();
+  });
+  ctx.fillStyle = dotCol;
+  lm.forEach(pt => {
+    ctx.beginPath();
+    ctx.arc(px(pt), py(pt), 2, 0, Math.PI*2);
+    ctx.fill();
+  });
+}
+
+function setLetterSpacing(ctx, v) { if ('letterSpacing' in ctx) ctx.letterSpacing = v; }
+
+function drawRightHand(lm) {
+  const now = Date.now();
+  drawSkeleton(ctxMain, lm, 'rgba(212,212,212,.30)', 'rgba(212,212,212,.22)');
+
+  // Strumming fingertips flare in heat colours, then cool back to ink
+  [{ tip:8, t:lastIdxTime }, { tip:12, t:lastMidTime }].forEach(({ tip, t }) => {
+    const x = px(lm[tip]), y = py(lm[tip]);
+    const elapsed = now - t;
+    const glow = elapsed < 450 ? 1 - elapsed / 450 : 0;
+    ctxMain.beginPath();
+    ctxMain.arc(x, y, 5 + glow * 10, 0, Math.PI*2);
+    if (glow > 0) { const [r,g,b] = heatRGB(0.4 + glow * 0.6); ctxMain.fillStyle = `rgba(${r},${g},${b},${0.55 + glow * 0.45})`; }
+    else ctxMain.fillStyle = 'rgba(212,212,212,.55)';
+    ctxMain.fill();
+    if (glow > 0.01) {
+      const [r,g,b] = heatRGB(0.3 + glow * 0.6);
+      ctxMain.beginPath();
+      ctxMain.arc(x, y, 22 + glow * 30, 0, Math.PI*2);
+      ctxMain.fillStyle = `rgba(${r},${g},${b},${glow * 0.16})`;
+      ctxMain.fill();
+    }
+  });
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y,     x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x,     y + h, r);
+  ctx.arcTo(x,     y + h, x,     y,     r);
+  ctx.arcTo(x,     y,     x + w, y,     r);
+  ctx.closePath();
+}
+
+// Vertical list dial — floats beside the wrist; the active row is drawn as a pill.
+function drawVerticalDial(ax, ay, fn, previewIdx) {
+  const c = ctxUI, opts = fnOptions(fn), n = opts.length;
+  const rowH = 30, padX = 14, padT = 34, padB = 10, boxW = 176;
+  const boxH = padT + n * rowH + padB;
+  let boxX = ax + 22; if (boxX + boxW > view.W - 8) boxX = ax - 22 - boxW;
+  const boxY = Math.min(Math.max(8, ay - boxH / 2), view.H - boxH - 8);
+
+  c.save();
+  c.fillStyle = 'rgba(11,11,11,.92)'; roundRect(c, boxX, boxY, boxW, boxH, 14); c.fill();
+  c.strokeStyle = '#2a2a2a'; c.lineWidth = 1; roundRect(c, boxX, boxY, boxW, boxH, 14); c.stroke();
+
+  c.textAlign = 'left';
+  c.font = '500 11px "Instrument Sans", system-ui, sans-serif'; setLetterSpacing(c, '0.66px');
+  c.fillStyle = '#626262';
+  c.fillText(FN_LABELS[fn].toUpperCase(), boxX + padX, boxY + 22);
+  setLetterSpacing(c, '0px');
+
+  opts.forEach((label, i) => {
+    const top = boxY + padT + i * rowH, mid = top + rowH / 2, active = i === previewIdx;
+    if (active) {
+      c.strokeStyle = '#666'; roundRect(c, boxX + 8, top + 3, boxW - 16, rowH - 6, (rowH - 6) / 2); c.stroke();
+      c.fillStyle = '#d4d4d4'; roundRect(c, boxX + padX, mid - 4.5, 9, 9, 2); c.fill();
+    } else {
+      c.fillStyle = '#333'; roundRect(c, boxX + padX, mid - 4.5, 9, 9, 2); c.fill();
+    }
+    c.font = '500 12.5px "Instrument Sans", system-ui, sans-serif';
+    c.fillStyle = active ? '#d4d4d4' : '#929292';
+    c.textBaseline = 'middle';
+    c.fillText(label.length > 18 ? label.slice(0, 17) + '…' : label, boxX + padX + 19, mid + 0.5);
+  });
+  c.restore();
+
+  // connector from wrist to the box
+  c.beginPath(); c.moveTo(ax, ay);
+  c.lineTo(boxX > ax ? boxX : boxX + boxW, Math.min(Math.max(ay, boxY + 14), boxY + boxH - 14));
+  c.strokeStyle = '#444'; c.lineWidth = 1; c.stroke();
+}
+
+function drawLeftHand(lm) {
+  drawSkeleton(ctxMain, lm, 'rgba(146,146,146,.26)', 'rgba(146,146,146,.2)');
+  const pinch = getPinchFinger(lm);
+
+  [8,12,16,20].forEach((tipIdx, i) => {
+    const fingerNum = i + 1;
+    const fn        = FINGER_FN[fingerNum];
+    const isPinched = pinch === fingerNum;
+    const isActive  = ctrl.selectedFn === fn;
+    const hot       = isPinched || isActive;
+
+    const pt = lm[tipIdx];
+    const mx = px(pt), my = py(pt);
+    const uiX = view.W - mx;                // the UI canvas isn't mirrored
+
+    ctxMain.beginPath();
+    ctxMain.arc(mx, my, hot ? 8 : 4.5, 0, Math.PI*2);
+    ctxMain.fillStyle = hot ? 'rgba(212,212,212,.95)' : 'rgba(146,146,146,.55)';
+    ctxMain.fill();
+
+    ctxUI.font = `500 10.5px "Instrument Sans", system-ui, sans-serif`;
+    setLetterSpacing(ctxUI, '0.63px');
+    ctxUI.textAlign = 'center'; ctxUI.textBaseline = 'alphabetic';
+    ctxUI.fillStyle = hot ? '#d4d4d4' : 'rgba(146,146,146,.8)';
+    ctxUI.fillText(FN_LABELS[fn].toUpperCase(), uiX, my - 18);
+    setLetterSpacing(ctxUI, '0px');
+  });
+
+  const t = lm[4];
+  ctxMain.beginPath();
+  ctxMain.arc(px(t), py(t), 4.5, 0, Math.PI*2);
+  ctxMain.fillStyle = 'rgba(146,146,146,.65)';
+  ctxMain.fill();
+
+  if (ctrl.mode === 'dial' && ctrl.selectedFn) {
+    drawVerticalDial(view.W - px(lm[0]), py(lm[0]), ctrl.selectedFn, ctrl.previewIdx ?? 0);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+// VERSE DISPLAY
+// ═══════════════════════════════════════════════════════════
+let currentVerseIdx = -1;
+
+function showNextVerse() {
+  const elAr = $('#verse-arabic'), elTr = $('#verse-translation');
+  elAr.style.opacity = '0'; elTr.style.opacity = '0';
+  setTimeout(() => {
+    let next = currentVerseIdx;
+    while (next === currentVerseIdx) next = Math.floor(Math.random() * VERSES.length);
+    currentVerseIdx = next;
+    elAr.textContent = VERSES[next].ur;
+    elTr.textContent = VERSES[next].en;
+    requestAnimationFrame(() => { fitVerse(); elAr.style.opacity = '1'; elTr.style.opacity = '1'; });
+  }, 2000);
+}
+
+// Shrink verse text until it fits on one line
+function fitVerse() {
+  const el = $('#verse-arabic'), tr = $('#verse-translation'), maxW = $('#verse-container').offsetWidth;
+  if (!el.textContent) return;
+  let size = 1.6;
+  el.style.fontSize = size + 'rem';
+  while (el.scrollWidth > maxW && size > 0.55) { size -= 0.04; el.style.fontSize = size + 'rem'; }
+  let trSize = 17;
+  tr.style.fontSize = trSize + 'px';
+  while (tr.scrollWidth > maxW && trSize > 11) { trSize -= 0.5; tr.style.fontSize = trSize + 'px'; }
+}
+
+function startVerses() { showNextVerse(); setInterval(showNextVerse, 14000); }
+
+// ═══════════════════════════════════════════════════════════
+// STRING FLASH — pill lights and the matching ring is struck
+// ═══════════════════════════════════════════════════════════
+function flash(i) {
+  const el = $('#s' + i);
+  el.classList.add('lit');
+  setTimeout(() => el.classList.remove('lit'), 600);
+  Rings.excite(i);
+}
+
+// ═══════════════════════════════════════════════════════════
+// MEDIAPIPE + START
+// ═══════════════════════════════════════════════════════════
+const startMsg = $('#start-msg');
+const startBtn = $('#start-btn');
+function fail(text) { startMsg.textContent = text; startBtn.disabled = false; startBtn.textContent = 'Try again'; }
+
+async function begin() {
+  startBtn.disabled = true; startBtn.textContent = 'Loading…'; startMsg.textContent = '';
+
+  if (typeof Tone === 'undefined' || typeof Hands === 'undefined' || typeof Camera === 'undefined')
+    return fail('Could not load the sound or hand-tracking libraries. Check your connection and try again.');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+    return fail('This browser can’t reach a camera here. Use the https:// address, in a current browser.');
+
+  try { await Tone.start(); await initAudio(); }
+  catch (e) { console.error(e); return fail('Sound could not start. Check that your browser allows audio, then try again.'); }
+
+  $('#start-screen').style.display = 'none';
+  $('#container').style.display    = 'block';
+  if (document.fonts && document.fonts.load) document.fonts.load('500 12px "Instrument Sans"');
+  resize();
+  startVerses();
+  requestAnimationFrame(frame);
+
+  const status = $('#status');
+
+  const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}` });
+  hands.setOptions({ maxNumHands:2, modelComplexity:1, minDetectionConfidence:0.72, minTrackingConfidence:0.65 });
+
+  hands.onResults(results => {
+    ctxMain.clearRect(0, 0, view.W, view.H);
+    ctxUI.clearRect(0, 0, view.W, view.H);
+    layoutVideo();
+
+    const found = results.multiHandLandmarks && results.multiHandLandmarks.length > 0;
+    status.style.opacity = found ? '0' : '1';
+
+    let sawRight = false, sawLeft = false;
+    if (found) results.multiHandLandmarks.forEach((lm, i) => {
+      // MediaPipe labels (selfie camera): 'Left' → user's right hand, 'Right' → user's left
+      const label = results.multiHandedness[i].label;
+      if (label === 'Left') { sawRight = true; drawRightHand(lm); detectRightPulls(lm); }
+      else                  { sawLeft  = true; drawLeftHand(lm);  processLeftHand(lm);  }
+    });
+    // A hand that leaves the frame must not leave stale state behind (a phantom strum, or a dial stuck open).
+    if (!sawRight) prevRightLM = null;
+    if (!sawLeft && ctrl.mode === 'dial') resetCtrl();
+  });
+
+  // Person segmentation is optional: without it the rings simply sit behind a faint camera image.
+  let seg = null;
+  if (typeof SelfieSegmentation !== 'undefined') {
+    try {
+      seg = new SelfieSegmentation({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}` });
+      seg.setOptions({ modelSelection: 1 });
+      seg.onResults(onSegmentation);
+    } catch (e) { console.warn('segmentation unavailable:', e); seg = null; }
+  }
+
+  let n = 0;
+  const camera = new Camera(video, {
+    onFrame: async () => {
+      await hands.send({ image: video });
+      if (seg && (n++ % 2 === 0)) { try { await seg.send({ image: video }); } catch (e) { seg = null; } }   // every 2nd frame keeps strumming responsive
+    },
+    width: 1280, height: 720
+  });
+  try { await camera.start(); }
+  catch (e) {
+    console.error(e);
+    status.style.opacity = '1';
+    status.textContent = 'Camera blocked — allow access and reload';
+  }
+}
+
+startBtn.addEventListener('click', begin);
+window.addEventListener('resize', resize);
+</script>
+</body>
+</html>
