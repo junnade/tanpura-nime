@@ -2,7 +2,7 @@
 
 A tanpura you play with your hands, in the browser. Right hand strums (index finger = Sā strings, middle finger = Pa). Left hand pinches to change Key, Bloom, Synth and Mode: pinch a fingertip to the thumb, then move your hand up or down.
 
-Four concentric point-cloud rings sit behind your silhouette, one per string (Pa outermost, deep Sā innermost). Each strum makes its ring vibrate and flare in thermal colours, then cool back to grey.
+Four concentric point-cloud rings sit behind your silhouette, one per string, starting from the centre: Pa is the middle ring and each Sā steps one ring further out. Each strum makes its ring vibrate and flare in thermal colours, then cool back to grey.
 
 Everything runs on your device. The camera feed is never uploaded.
 
@@ -35,4 +35,4 @@ To update the site later, replace `index.html` in the repository; it republishes
 - Works best in current Chrome or Edge on a laptop or desktop with a webcam.
 - Libraries load from public CDNs at fixed versions: MediaPipe Hands 0.4.1675469240, MediaPipe Selfie Segmentation 0.1.1675465747, MediaPipe Camera Utils 0.3.1675466862, Tone.js 14.8.49.
 - If the person-cutout can't load, the rings still work; the camera image just shows faintly instead of as a silhouette.
-- To keep the silhouette in colour instead of greyscale, delete `filter: grayscale(1) ...` from `#canvas-person` in the CSS.
+- Your room shows dimmed behind the rings. Adjust `brightness(.5)` on `#video` in the CSS to taste.

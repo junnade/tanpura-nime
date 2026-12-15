@@ -79,12 +79,14 @@
 
   /* ── STAGE ── */
   #container { position: relative; width: 100vw; height: 100vh; height: 100dvh; display: none; }
-  /* The raw video stays in the page (the camera needs it) but is never shown: the silhouette is drawn from it. */
-  #video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  /* The room: live camera, mirrored and dimmed so the rings can glow over it */
+  #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1);
+           filter: brightness(.5) saturate(.85); z-index: 0; pointer-events: none; }
   .layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  #canvas-rings { z-index: 1; }
-  /* silhouette — mirrored like a mirror, taken to greyscale so only the strums carry colour */
-  #canvas-person { z-index: 2; transform: scaleX(-1); filter: grayscale(1) brightness(.86) contrast(1.05); }
+  /* rings are added onto the room as light ("screen" blending) */
+  #canvas-rings { z-index: 1; mix-blend-mode: screen; }
+  /* you, cut out and drawn at full brightness over the rings, so the rings sit behind you in your room */
+  #canvas-person { z-index: 2; transform: scaleX(-1); }
   #canvas-main   { z-index: 3; transform: scaleX(-1); }   /* hand skeletons (mirrored) */
   #canvas-ui     { z-index: 4; }                          /* labels + dial (not mirrored) */
 
@@ -114,6 +116,9 @@
   .str { transition: color .08s, border-color .08s; }
   .str.lit { color: var(--ink); border-color: #7a6a58; }
   .str.lit::before { background: #ffa528; box-shadow: 0 0 10px #ff6a2d, 0 0 22px #ff6a2d66; }
+
+  #seg-pill { position: absolute; top: 14px; left: var(--pad); z-index: 10; pointer-events: none; text-transform: none; letter-spacing: .02em; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 760px) { #seg-pill { top: auto; bottom: 108px; } }
 
   /* ── STATUS ── */
   #status {
@@ -160,6 +165,7 @@
     <div id="verse-translation"></div>
   </div>
 
+  <span id="seg-pill" class="pill">Silhouette · starting</span>
   <div id="status" class="pill">Awaiting hands</div>
 
   <div id="string-display">
@@ -326,8 +332,8 @@ function resize() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// RINGS — four concentric point clouds behind the silhouette.
-// Ring i belongs to string i (Pa outermost → deep Sā innermost).
+// RINGS — four concentric point clouds behind the silhouette (centre outward).
+// Ring i belongs to string i (Pa = centre ring; each later string is the next ring out).
 // A strum sets the ring's energy to 1. Energy does two things as it decays:
 //   · shakes the points (a standing wave round the circle, like a struck membrane)
 //   · heats them — blotchy thermal lobes that cool yellow → red → violet → blue → grey
@@ -368,7 +374,7 @@ const Rings = {
     const base = Math.min(H * 0.5, W * 0.47);
     const modes = [3, 4, 5, 6];                       // lobes round each circle
     this.list = [0, 1, 2, 3].map(i => {
-      const R = base * (1 - 0.21 * i);
+      const R = base * (1 - 0.21 * (3 - i));            // string 0 = innermost; each strum steps outward
       const n = Math.max(140, Math.min(900, Math.floor(TAU * R / 4.4)));
       const pts = [];
       for (let k = 0; k < n; k++) {
@@ -398,7 +404,8 @@ const Rings = {
     const r = this.list[i]; if (!r) return;
     r.e = Math.min(1.35, r.e + 1);
     r.lobePh = Math.random() * TAU;                   // a different hot-spot pattern each strum
-    [i - 1, i + 1].forEach(j => { const nb = this.list[j]; if (nb) nb.b = Math.min(0.6, nb.b + 0.28); });
+    // heat spills mostly outward, so each strum seems to push a ripple out from the centre
+    [[i + 1, 0.36], [i - 1, 0.12]].forEach(([j, a]) => { const nb = this.list[j]; if (nb) nb.b = Math.min(0.6, nb.b + a); });
   },
 
   update(dt) {
@@ -461,12 +468,17 @@ const Rings = {
 // so the rings can sit behind the body.
 // ═══════════════════════════════════════════════════════════
 const maskC = document.createElement('canvas'), maskX = maskC.getContext('2d', { willReadFrequently: true });
-let maskReady = false, maskCover = 0;
+let maskReady = false, maskCover = 0, maskFrames = 0, maskMode = '', segState = 'starting';
+function segReport(t) { const el = $('#seg-pill'); if (el) el.textContent = 'Silhouette · ' + t; }
 
 // Different browsers/GPUs hand back the person mask differently: sometimes as transparency (person = opaque),
 // sometimes as an opaque greyscale image (person = bright). We normalise both into "person = opaque, rest = transparent".
 function onSegmentation(r) {
-  const m = r.segmentationMask; if (!m) return;
+  try { segmentMask(r); }
+  catch (e) { console.error(e); segState = 'error'; segReport('error: ' + ((e && e.message) || e)); }
+}
+function segmentMask(r) {
+  const m = r.segmentationMask; if (!m) { segReport('results had no mask'); return; }
   const w = m.width, h = m.height; if (!w || !h) return;
   if (maskC.width !== w) { maskC.width = w; maskC.height = h; }
   maskX.clearRect(0, 0, w, h);
@@ -483,7 +495,8 @@ function onSegmentation(r) {
   }
   maskX.putImageData(img, 0, 0);
   maskCover = cover / n;
-  maskReady = true;
+  maskReady = true; maskMode = useRed ? 'colour' : 'alpha'; maskFrames++;
+  if (maskFrames % 10 === 1) segReport(maskCover >= 0.97 ? 'mask covers whole frame (' + maskMode + ') - not used' : 'on · ' + Math.round(maskCover * 100) + '% of frame · ' + maskMode);
 }
 
 function drawPerson() {
@@ -497,17 +510,16 @@ function drawPerson() {
     c.globalCompositeOperation = 'source-in';                 // …then keep the camera image only where the mask is
     c.drawImage(video, view.dx, view.dy, view.dw, view.dh);
     c.globalCompositeOperation = 'source-over';
-  } else {
-    // Until the segmentation model has loaded (or if it can't), show the plain image faintly.
-    c.globalAlpha = 0.3; c.drawImage(video, view.dx, view.dy, view.dw, view.dh); c.globalAlpha = 1;
   }
+  // Without a usable mask nothing is drawn here: the dimmed room is already showing and the rings simply sit in front of you.
 }
 
-let lastFrame = 0;
+let lastFrame = 0, segStart = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - lastFrame) / 1000 || 0.016);
   lastFrame = now;
+  if (segState === 'waiting' && !maskFrames && now - segStart > 8000) { segState = 'stalled'; segReport('no mask received after 8 s'); }
   Rings.update(dt);
   Rings.draw(ctxRings);
   drawPerson();
@@ -999,14 +1011,15 @@ async function begin() {
       seg = new SelfieSegmentation({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}` });
       seg.setOptions({ modelSelection: 1 });
       seg.onResults(onSegmentation);
-    } catch (e) { console.warn('segmentation unavailable:', e); seg = null; }
-  }
+      segState = 'waiting'; segStart = performance.now(); segReport('loading model…');
+    } catch (e) { console.warn('segmentation unavailable:', e); seg = null; segReport('unavailable: ' + ((e && e.message) || e)); }
+  } else segReport('library failed to load');
 
   let n = 0;
   const camera = new Camera(video, {
     onFrame: async () => {
       await hands.send({ image: video });
-      if (seg && (n++ % 2 === 0)) { try { await seg.send({ image: video }); } catch (e) { seg = null; } }   // every 2nd frame keeps strumming responsive
+      if (seg && (n++ % 2 === 0)) { try { await seg.send({ image: video }); } catch (e) { console.error(e); segState = 'error'; segReport('error: ' + ((e && e.message) || e)); seg = null; } }   // every 2nd frame keeps strumming responsive
     },
     width: 1280, height: 720
   });
